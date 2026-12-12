@@ -60,7 +60,7 @@ legacy/         the old single-file version
 
 ## Settings (`~/.config/pc-assistant/config.toml`)
 `llm_idle_s` (60: stop Qwen4, and with it the Whisper GPU server, after 60 s unused), `max_steps` (30), `auto` (true = run without asking), `whisper_model` ("small"),
-`language` ("" = detect), `tts`, `tts_speed`, `ocr_min_score` (0.5), `screen_max_items` (250), `type_delay_ms` (6),
+`language` ("en"; "" = detect), `tts`, `tts_speed`, `ocr_min_score` (0.5), `screen_max_items` (250), `type_delay_ms` (6),
 `stt_backend` ("auto" = mojo-baro first, then local; "baro"; "local"), `icons` (true = detect and caption icons),
 `observe` (true = every action returns a fresh read of the active window), `think` (false; Qwen thinking, slower).
 

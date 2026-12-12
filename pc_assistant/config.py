@@ -23,7 +23,7 @@ class Config:
     whisper_model: str = "small"
     whisper_threads: int = 8
     stt_backend: str = "auto"                 # auto (mojo-baro, else local), baro, local
-    language: str = ""                        # "" = detect; "en", "ro", ...
+    language: str = "en"                      # speech-to-text language; "" = detect (also sets the voice)
     # speech out
     tts: bool = True
     tts_speed: float = 1.0
