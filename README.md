@@ -10,7 +10,7 @@ and answers aloud (Piper). Everything runs locally.
 - Tray icon colours: grey idle, red listening, orange thinking, orange-red with an arrow = controlling the PC,
   blue speaking, purple loading the model or error. A green ring means hands-free mode.
 - A notification lists what it did (commands, clicks, keys) and their results.
-- Qwen4 starts on the first request (about 10 s) and unloads after 10 minutes unused.
+- Qwen4 starts on the first request (about 10 s) and unloads after 1 minute unused (Whisper on the GPU goes with it); the next push-to-talk loads it again.
 
 Example requests: "open Firefox and go to github.com", "what's on my right screen?",
 "close the calculator", "type my address into this field", "turn the volume to 30",
@@ -49,7 +49,7 @@ legacy/         the old single-file version
 ```
 
 ## Settings (`~/.config/pc-assistant/config.toml`)
-`llm_idle_s` (600), `max_steps` (30), `auto` (true = run without asking), `whisper_model` ("small"),
+`llm_idle_s` (60: stop Qwen4, and with it the Whisper GPU server, after 60 s unused), `max_steps` (30), `auto` (true = run without asking), `whisper_model` ("small"),
 `language` ("" = detect), `tts`, `tts_speed`, `ocr_min_score` (0.5), `screen_max_items` (250), `type_delay_ms` (6),
 `stt_backend` ("auto" = mojo-baro first, then local; "baro"; "local"), `icons` (true = detect and caption icons),
 `observe` (true = every action returns a fresh read of the active window), `think` (false; Qwen thinking, slower).

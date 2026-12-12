@@ -16,7 +16,7 @@ class Config:
     llm_url: str = "http://127.0.0.1:8080/v1"
     llm_unit: str = "baro-qwen4.service"     # systemd --user unit started on demand
     think: bool = False                       # Qwen thinking: smarter GUI steps, slower
-    llm_idle_s: int = 600                     # unload the model after this long unused
+    llm_idle_s: int = 60                      # free the GPU (Qwen4 + Whisper) after this long unused
     max_steps: int = 30                       # tool rounds per request
     auto: bool = True                         # run commands without asking
     # speech in

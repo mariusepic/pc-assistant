@@ -82,8 +82,9 @@ class LLMServer:
 
     def idle_loop(self) -> None:
         """Run in a thread: unload the model after idle_s with no requests from anyone."""
+        tick = max(2.0, min(10.0, self.idle_s / 12))   # 60 s idle -> checked every 5 s
         while True:
-            time.sleep(10)
+            time.sleep(tick)
             h = self.health()
             if h is None:
                 # down: the idle clock starts when it comes up, whoever starts it (gpu-wait, systemctl, us)
@@ -95,7 +96,7 @@ class LLMServer:
             if busy or self.busy_hint():
                 self.last_used = time.time()
             elif time.time() - self.last_used > self.idle_s:
-                log.info("idle %d min: stopping %s to free VRAM", self.idle_s // 60, self.unit)
+                log.info("idle %d s: stopping %s to free VRAM", self.idle_s, self.unit)
                 self._systemctl("stop", self.unit)
                 self._systemctl("reset-failed", self.unit)
                 self.last_used = time.time()
