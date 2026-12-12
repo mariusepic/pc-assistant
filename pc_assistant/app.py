@@ -155,7 +155,7 @@ class Assistant:
                 ev = self.events.get(timeout=0.2)
             except queue.Empty:
                 ev = None
-                if self.state == "speaking" and not (self.spk and self.spk.busy()):
+                if self.state == "speaking" and not (self.spk and self.spk.busy):
                     self.set_state("idle")
                 if self.handsfree.is_set() and self.state == "idle":
                     ev = "talk"
@@ -166,7 +166,12 @@ class Assistant:
                 continue
             if ev == "ptt" and not self.ptt_on.is_set() and not self.rec.stop.is_set():
                 continue                    # keys already released and cancelled
-            self.handle(ev)
+            try:
+                self.handle(ev)
+            except Exception as e:          # one bad request must never kill the worker thread
+                log.exception("request handling failed")
+                self.bus.note.emit("Assistant error", str(e)[:200])
+                self.set_state("idle")
 
     def handle(self, ev: str) -> None:
         if self.spk:
@@ -210,7 +215,7 @@ class Assistant:
         log.info("answer (%.1fs): %s", time.time() - t0, ans[:300])
         self.bus.tip.emit(f"You: {text}\nAssistant: {ans[:300]}")
         self.bus.note.emit(f"🗣 {text[:80]}", summarize_turn(ans, turn))
-        self.set_state("speaking" if self.spk and self.spk.busy() else "idle")
+        self.set_state("speaking" if self.spk and self.spk.busy else "idle")
 
 
 def make_icon(state: str, handsfree: bool) -> QIcon:

@@ -133,7 +133,7 @@ class STT:
             except Exception as e:
                 if self.model is None:
                     raise
-                log.info("mojo-baro transcription unavailable (%s); using local whisper for 10 min",
+                log.info("mojo-baro transcription unavailable (%s); using local whisper for now",
                          str(e)[:120])
         segs, info = self.model.transcribe(audio, language=self.language, beam_size=1,
                                            vad_filter=True, condition_on_previous_text=False)
