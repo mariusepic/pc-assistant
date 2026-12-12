@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run at login (KDE autostart): give the user services the display variables, then start the assistant.
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP
+exec systemctl --user restart pc-assistant.service

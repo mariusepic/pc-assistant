@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=PC Assistant
+Exec=pc-assistant-start
+Icon=audio-input-microphone
+X-KDE-autostart-phase=2

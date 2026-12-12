@@ -1,0 +1,16 @@
+[Unit]
+Description=PC voice assistant (tray + Ctrl+Shift hotkey)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+WorkingDirectory=%h/pc-assistant
+# newgrp: get the input group (keyboard access for push-to-talk) even before a re-login
+ExecStart=/bin/sh -c 'echo "exec /usr/bin/uv run --project %h/pc-assistant python -m pc_assistant.app" | newgrp input'
+Environment=PYTHONUNBUFFERED=1
+Environment=HF_HUB_OFFLINE=1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

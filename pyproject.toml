@@ -1,0 +1,36 @@
+[project]
+name = "pc-assistant"
+version = "0.2.0"
+description = "Voice PC assistant with computer use: Whisper STT, Piper TTS, local Qwen4 on mojo-baro, screen OCR and virtual mouse/keyboard"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "faster-whisper>=1.1",
+  "sounddevice>=0.5",
+  "numpy",
+  "openai>=1.50",
+  "piper-tts>=1.9.1",
+  "pyqt6>=6.12.1",
+  "evdev>=2.0.0",
+  "yt-dlp>=2026.12.6",
+  "rapidocr-onnxruntime>=1.4.4",
+  "pillow>=13.0.0",
+]
+
+[project.scripts]
+pc-assistant = "pc_assistant.cli:main"
+pc-assistant-tray = "pc_assistant.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pc_assistant"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

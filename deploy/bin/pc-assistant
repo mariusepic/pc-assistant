@@ -1,0 +1,2 @@
+#!/bin/sh
+exec uv run --project $HOME/pc-assistant python -m pc_assistant.cli "$@"
