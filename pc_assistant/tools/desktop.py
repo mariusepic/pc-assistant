@@ -54,8 +54,9 @@ def _windows_text() -> str:
                      f"{w['app']}: {w['title'][:70]} [{w['screen']}]" for w in ws)
 
 
-def _look(ctx, where: str = "window") -> str:
-    items = ctx.screen.read(where)
+def _look(ctx, where: str = "window", icons: bool = False) -> str:
+    # icon detection triples the read time (about 3 s -> 6 s), so it only runs on request
+    items = ctx.screen.read(where, icons=icons)
     return f"{ctx.screen.region}\n{format_items(items)}"
 
 
@@ -74,12 +75,13 @@ def observe(ctx, result: str, settle: float = 0.6) -> str:
         return result + f"{SCREEN_MARK}(could not read: {e})"
 
 
-@tool("read_screen", "See the screen: numbered text items and icons with click points, plus the window "
-      "list (W numbers, * = active). Item numbers change on every read.",
-      {"where": {"type": "string", "description": "window (active, default), all, a monitor, or a window title"}})
-def read_screen(ctx, where: str = "window") -> str:
+@tool("read_screen", "Slow (3 s; 6 s with icons): OCR the screen into numbered text items with click "
+      "points, plus the window list (W numbers, * = active). Only for GUI work that no command can do.",
+      {"where": {"type": "string", "description": "window (active, default), all, a monitor, or a window title"},
+       "icons": {"type": "boolean", "description": "also find buttons that have no text (slower)"}})
+def read_screen(ctx, where: str = "window", icons: bool = False) -> str:
     ctx.status("looking")
-    shown = _look(ctx, where or "window")
+    shown = _look(ctx, where or "window", bool(icons))
     return f"WINDOWS:\n{_windows_text()}\n\nSCREEN: {shown}"
 
 

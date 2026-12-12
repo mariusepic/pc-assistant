@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import hotkey
 from . import log as logsetup
 from .audio import Recorder, STT
+from .status import Status
 from .config import Config
 from .desktop.screen import Screen
 from .llm import Agent, LLMServer, summarize_turn
@@ -59,13 +60,23 @@ class Assistant:
         self.ctx = Context(cfg=cfg, screen=Screen(cfg.ocr_min_score, cfg.screen_max_items, cfg.icons),
                            confirm=self.voice_confirm, status=self._tool_status)
         self.agent = Agent(self.server, self.ctx, cfg.max_steps)
+        self.status = Status()               # live state for the panel widget
+        self.status.state("starting", LABEL["starting"])
 
     # --- state ---
     def set_state(self, s: str) -> None:
         if s != self.state:
             self.state = s
             log.info("state: %s", s)
+            if hasattr(self, "status"):
+                self.status.state(s, LABEL.get(s, s))
             self.bus.state.emit(s)
+
+    def _on_tool(self, name: str, args: dict) -> None:
+        log.info("tool: %s %s", name, str(args)[:160])
+        main = next((str(v) for k, v in (args or {}).items() if k in
+                     ("command", "code", "target", "text", "keys", "query", "item", "where", "action")), "")
+        self.status.step(f"{name}: {main}" if main else name)
 
     def _tool_status(self, s: str) -> None:
         self.set_state("acting" if s in ("acting", "looking") else "working")
@@ -87,6 +98,13 @@ class Assistant:
         threading.Thread(target=self.ctx.screen.warm, daemon=True, name="vision-warmup").start()
         log.info("ready (the model loads on first use; auto=%s)", self.cfg.auto)
         self.set_state("idle")
+        worker = threading.current_thread()
+
+        def heartbeat() -> None:            # stops if the worker thread dies: the widget then shows "off"
+            while worker.is_alive():
+                self.status.beat()
+                time.sleep(5)
+        threading.Thread(target=heartbeat, daemon=True, name="status-heartbeat").start()
         self.worker()
 
     # --- input triggers ---
@@ -187,8 +205,10 @@ class Assistant:
         self.set_state("working")
         text, lang = self.stt.transcribe(audio)
         if len(text) < 2:
+            self.status.heard("(nothing understood)", lang or "")
             self.set_state("idle")
             return
+        self.status.heard(text, lang or "")
         if self.spk and lang in self.spk.voices:
             self.spk.lang = lang
         log.info("you: %s", text)
@@ -200,9 +220,10 @@ class Assistant:
             ans, turn = self.agent.run(
                 text,
                 on_text=lambda d: self.spk.feed(d) if self.spk else None,
-                on_tool=lambda n, a: log.info("tool: %s %s", n, str(a)[:160]))
+                on_tool=self._on_tool)
         except Exception as e:
             log.exception("request failed")
+            self.status.answer(f"Error: {str(e)[:200]}")
             self.bus.note.emit("Assistant error", str(e)[:200])
             self.set_state("error")
             time.sleep(2)
@@ -213,6 +234,7 @@ class Assistant:
                 self.spk.say("Stopped.")
             self.spk.flush()
         log.info("answer (%.1fs): %s", time.time() - t0, ans[:300])
+        self.status.answer(ans)
         self.bus.tip.emit(f"You: {text}\nAssistant: {ans[:300]}")
         self.bus.note.emit(f"🗣 {text[:80]}", summarize_turn(ans, turn))
         self.set_state("speaking" if self.spk and self.spk.busy else "idle")
@@ -307,6 +329,7 @@ def main() -> None:
     tray.activated.connect(lambda r: a.trigger() if r == QSystemTrayIcon.ActivationReason.Trigger else None)
 
     signal.signal(signal.SIGUSR1, lambda *_: QTimer.singleShot(0, a.trigger))
+    signal.signal(signal.SIGUSR2, lambda *_: QTimer.singleShot(0, a.abort))   # pc-assistant-stop / widget
     signal.signal(signal.SIGTERM, lambda *_: on_quit())
     tick = QTimer(); tick.start(200); tick.timeout.connect(lambda: None)   # lets Python see signals
 

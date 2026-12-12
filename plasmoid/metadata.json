@@ -1,0 +1,14 @@
+{
+  "KPlugin": {
+    "Id": "org.pcassistant.status",
+    "Name": "PC Assistant",
+    "Description": "What the voice assistant heard, what it is doing, and its answer",
+    "Icon": "audio-input-microphone",
+    "Version": "1.0",
+    "Category": "System Information",
+    "License": "MIT",
+    "Authors": [{ "Name": "pc-assistant" }]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "KPackageStructure": "Plasma/Applet"
+}

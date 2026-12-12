@@ -1,0 +1,3 @@
+#!/bin/sh
+# Emergency stop, same as Esc: end the current task and silence speech.
+exec pkill -USR2 -f '^[^ ]*/python[^ ]* -m pc_assistant\.app'

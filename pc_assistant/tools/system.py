@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 from . import tool
 
@@ -34,6 +35,25 @@ def run_shell(ctx, command: str, reason: str = "", timeout: int = 60) -> str:
     if not (ctx.cfg.auto or safe) and not ctx.confirm(command, reason):
         return "the user declined this command"
     return sh(command, timeout=max(1, min(int(timeout or 60), 600)))
+
+
+SCRIPTS = Path(tempfile.gettempdir()) / "pc-assistant-scripts"
+
+
+@tool("run_code", "Write and run a Python 3 or bash script for multi-step work (loops, files, parsing, "
+      "math, D-Bus, web APIs). Prints are returned. Python has the standard library; use subprocess for commands.",
+      {"language": {"type": "string", "enum": ["python", "bash"]}, "code": {"type": "string"},
+       "timeout": {"type": "integer", "description": "seconds, default 120"}},
+      ["code"])
+def run_code(ctx, code: str, language: str = "python", timeout: int = 120) -> str:
+    if not ctx.cfg.auto and not ctx.confirm(f"run this {language} script", code[:200]):
+        return "the user declined this script"
+    SCRIPTS.mkdir(exist_ok=True)
+    lang = "bash" if (language or "").lower() in ("bash", "sh", "shell") else "python"
+    f = SCRIPTS / f"{time.strftime('%Y%m%d-%H%M%S')}.{'sh' if lang == 'bash' else 'py'}"
+    f.write_text(code)                     # kept for a while so a bad script can be looked at later
+    cmd = f"bash {f}" if lang == "bash" else f"/usr/bin/python3 -I {f}"
+    return sh(cmd, timeout=max(1, min(int(timeout or 120), 600)))
 
 
 @tool("open", "Open a URL, file or folder, or start an app by command (firefox, dolphin, konsole...).",

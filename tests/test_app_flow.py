@@ -1,10 +1,16 @@
 """App.handle with fakes: the full listen -> transcribe -> answer -> speak path, no Qt, no model.
 Regression: Speaker.busy is a property; calling it killed the worker thread after every answer."""
+import json
+import tempfile
 import types
+from pathlib import Path
 
 import numpy as np
 
 from pc_assistant import app as appmod
+from pc_assistant.status import Status
+
+STATUS_PATH = Path(tempfile.mkdtemp()) / "state.json"
 
 
 class FakeSpeaker:
@@ -30,6 +36,7 @@ def make_app(agent_run):
     a.agent = types.SimpleNamespace(run=agent_run)
     sig = types.SimpleNamespace(emit=lambda *x: None)
     a.bus = types.SimpleNamespace(tip=sig, note=sig)
+    a.status = Status(STATUS_PATH)
     return a
 
 
@@ -41,6 +48,9 @@ def test_answer_ends_in_speaking_state():
     a.handle("ptt")
     assert a.states[-1] == "speaking"
     assert a.spk.spoken == ["Roses are red."]
+    st = json.loads(STATUS_PATH.read_text())          # what the panel widget shows
+    assert st["heard"] == "tell me a poem" and st["answer"] == "Roses are red."
+    assert st["history"][0]["heard"] == "tell me a poem"
 
 
 def test_agent_error_returns_to_idle():
@@ -49,3 +59,11 @@ def test_agent_error_returns_to_idle():
     a = make_app(run)
     a.handle("ptt")
     assert a.states[-1] == "idle"
+
+
+def test_run_code_runs_python_and_bash():
+    from pc_assistant.tools import Context
+    from pc_assistant.tools.system import run_code
+    ctx = Context(cfg=types.SimpleNamespace(auto=True), screen=None)
+    assert run_code(ctx, "print(6*7)") == "exit 0\n42"
+    assert run_code(ctx, "echo hi; exit 3", language="bash") == "exit 3\nhi"
