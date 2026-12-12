@@ -66,7 +66,7 @@ legacy/         the old single-file version
 - Reading the active window takes about 4–6 s on the CPU (the whole 3-monitor desktop about 30 s).
   An agent step takes about 4–8 s. Click-by-click GUI work is the weakest part: Qwen4-A3B often picks the
   wrong button, so typing and shortcuts are preferred.
-- Speech goes to mojo-baro's `/v1/audio/transcriptions` only if a whisper.cpp `whisper-server` and model are
+- Speech goes to mojo-baro's `/v1/audio/transcriptions` (about 0.2 s warm on the GPU) when a whisper.cpp `whisper-server` and model are
   installed (`BARO_WHISPER_BIN`, `BARO_WHISPER_MODEL`); otherwise local faster-whisper is used.
 - `auto = true` runs every command and click without asking. Press Esc to stop it.
 

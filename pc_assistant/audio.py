@@ -85,7 +85,7 @@ class BaroSTT:
 
     def __init__(self, url: str, language: str = "") -> None:
         from openai import OpenAI
-        self.client = OpenAI(base_url=url, api_key="local-baro", timeout=120, max_retries=0)
+        self.client = OpenAI(base_url=url, api_key="local-baro", timeout=45, max_retries=0)
         self.language = language or None
         self.down_until = 0.0
 
@@ -96,9 +96,12 @@ class BaroSTT:
         try:
             r = self.client.audio.transcriptions.create(
                 model="whisper", file=("speech.wav", wav_bytes(audio), "audio/wav"),
-                response_format="verbose_json", **({"language": self.language} if self.language else {}))
-        except Exception:
-            self.down_until = time.time() + 600      # sidecar missing/down: don't retry every request
+                response_format="verbose_json", language=self.language or "auto")   # baro defaults to "en"
+        except Exception as e:
+            # Qwen4 is started on demand, so a refused connection or a 503 while it loads is normal:
+            # use local Whisper for now and try again soon. A missing route or sidecar backs off longer.
+            code = getattr(e, "status_code", None)
+            self.down_until = time.time() + (600 if code in (404, 501) else 20)
             raise
         text = (getattr(r, "text", "") or "").strip()
         return text, getattr(r, "language", None) or self.language or ""
