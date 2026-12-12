@@ -47,6 +47,7 @@ class Context:
     stop: threading.Event = field(default_factory=threading.Event)
     confirm: Callable[[str, str], bool] = lambda cmd, why: True
     status: Callable[[str], None] = lambda s: None
+    observe_now: bool = True           # False for all but the last call of a multi-call reply
 
     @property
     def input(self):

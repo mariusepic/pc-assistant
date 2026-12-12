@@ -56,7 +56,7 @@ class Assistant:
         self.spk = None
         self.server = LLMServer(cfg.llm_url, cfg.llm_unit, cfg.llm_idle_s)
         self.server.busy_hint = lambda: self.state in ("listening", "working", "acting", "loading")
-        self.ctx = Context(cfg=cfg, screen=Screen(cfg.ocr_min_score, cfg.screen_max_items),
+        self.ctx = Context(cfg=cfg, screen=Screen(cfg.ocr_min_score, cfg.screen_max_items, cfg.icons),
                            confirm=self.voice_confirm, status=self._tool_status)
         self.agent = Agent(self.server, self.ctx, cfg.max_steps)
 
@@ -73,7 +73,8 @@ class Assistant:
     # --- startup ---
     def load(self) -> None:
         try:
-            self.stt = STT(self.cfg.whisper_model, self.cfg.whisper_threads, self.cfg.language)
+            self.stt = STT(self.cfg.whisper_model, self.cfg.whisper_threads, self.cfg.language,
+                           self.cfg.stt_backend, self.cfg.llm_url)
             if self.cfg.tts:
                 from .tts import Speaker
                 self.spk = Speaker(self.cfg.voices_dir, self.cfg.tts_speed)
@@ -83,7 +84,7 @@ class Assistant:
             self.bus.note.emit("PC Assistant failed to start", str(e)[:200])
             self.set_state("error")
             return
-        threading.Thread(target=self.ctx.screen._engine, daemon=True, name="ocr-warmup").start()
+        threading.Thread(target=self.ctx.screen.warm, daemon=True, name="vision-warmup").start()
         log.info("ready (the model loads on first use; auto=%s)", self.cfg.auto)
         self.set_state("idle")
         self.worker()

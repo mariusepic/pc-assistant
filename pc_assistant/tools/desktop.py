@@ -1,4 +1,10 @@
-"""Screen reading and GUI control tools."""
+"""Screen reading and GUI control tools.
+
+Kept small on purpose: every schema and screen line is re-read by the model on every step (the
+server has no prefix cache), so fewer tools and shorter text make each step faster. Actions end
+with a fresh read of the active window (after SCREEN_MARK), so the model rarely needs a separate
+read_screen step to check what happened.
+"""
 from __future__ import annotations
 
 import time
@@ -7,12 +13,11 @@ from ..desktop import kwin
 from ..desktop.screen import format_items
 from . import tool
 
-_TARGET = {
-    "item": {"type": "integer", "description": "number of an item from the last read_screen"},
-    "text": {"type": "string", "description": "visible text to click (used if no item number)"},
-    "x": {"type": "integer", "description": "desktop x (used if no item/text)"},
-    "y": {"type": "integer", "description": "desktop y"},
-}
+SCREEN_MARK = "\n--- screen now: "
+
+_ITEM = {"type": "integer", "description": "item number from the last screen read"}
+_TEXT = {"type": "string", "description": "visible text (if no item)"}
+_INT = {"type": "integer"}
 
 
 def _point(ctx, item=None, text=None, x=None, y=None) -> tuple[int, int, str]:
@@ -20,14 +25,18 @@ def _point(ctx, item=None, text=None, x=None, y=None) -> tuple[int, int, str]:
     if item is not None:
         it = ctx.screen.item(int(item))
         return it.x, it.y, f"[{it.id}] {it.text!r}"
-    if text:
+    if text is not None and str(text).strip():
+        text = str(text)
         if not ctx.screen.items or time.time() - ctx.screen.taken > 2:
-            ctx.screen.read()
+            ctx.screen.read("window")
         hits = ctx.screen.find(text)
         if not hits:
-            raise LookupError(f"text {text!r} is not on screen; call read_screen and pick an item number")
+            ctx.screen.read("all")
+            hits = ctx.screen.find(text)
+        if not hits:
+            raise LookupError(f"text {text!r} is not on screen; read the screen and use an item number")
         it = hits[0]
-        extra = f" (first of {len(hits)} matches)" if len(hits) > 1 else ""
+        extra = f" (first of {len(hits)})" if len(hits) > 1 else ""
         return it.x, it.y, f"[{it.id}] {it.text!r}{extra}"
     if x is not None and y is not None:
         return int(x), int(y), f"({x},{y})"
@@ -41,42 +50,61 @@ def _windows_text() -> str:
         return f"(window list unavailable: {e})"
     if not ws:
         return "(no windows)"
-    lines = []
-    for w in ws:
-        flags = ("ACTIVE " if w["active"] else "") + ("minimized " if w["minimized"] else "")
-        lines.append(f"W{w['n']} {flags}{w['app']}: {w['title'][:80]}  "
-                     f"[{w['x']},{w['y']} {w['w']}x{w['h']} on {w['screen']}]")
-    return "\n".join(lines)
+    return "\n".join(f"W{w['n']}{' *' if w['active'] else ''}{' (min)' if w['minimized'] else ''} "
+                     f"{w['app']}: {w['title'][:70]} [{w['screen']}]" for w in ws)
 
 
-@tool("read_screen", "Look at the screen: returns the open windows and every piece of visible text as "
-      "numbered items with their click point. Call it before clicking, and again after an action to "
-      "check the result. Item numbers change on every read.",
-      {"monitor": {"type": "string", "description": "'all' (default) or a monitor name like DP-1"}})
-def read_screen(ctx, monitor: str = "all") -> str:
+def _look(ctx, where: str = "window") -> str:
+    items = ctx.screen.read(where)
+    return f"{ctx.screen.region}\n{format_items(items)}"
+
+
+def observe(ctx, result: str, settle: float = 0.6) -> str:
+    """Append a fresh read of the active window to an action's result."""
+    if ctx.screen is None or not getattr(ctx.cfg, "observe", True):
+        return result
+    if not ctx.observe_now:                 # more actions follow in this reply
+        time.sleep(0.15)
+        return result
+    time.sleep(settle)
+    ctx.check()
+    try:
+        return result + SCREEN_MARK + _look(ctx, "window")
+    except Exception as e:
+        return result + f"{SCREEN_MARK}(could not read: {e})"
+
+
+@tool("read_screen", "See the screen: numbered text items and icons with click points, plus the window "
+      "list (W numbers, * = active). Item numbers change on every read.",
+      {"where": {"type": "string", "description": "window (active, default), all, a monitor, or a window title"}})
+def read_screen(ctx, where: str = "window") -> str:
     ctx.status("looking")
-    items = ctx.screen.read(monitor or "all")
-    return f"WINDOWS (top first):\n{_windows_text()}\n\nSCREEN TEXT:\n{format_items(items)}"
+    shown = _look(ctx, where or "window")
+    return f"WINDOWS:\n{_windows_text()}\n\nSCREEN: {shown}"
 
 
-@tool("click", "Click an on-screen item (by number from read_screen, or by its visible text, or at x,y).",
-      {**_TARGET,
-       "button": {"type": "string", "enum": ["left", "right", "middle"]},
-       "double": {"type": "boolean", "description": "double-click"},
-       "modifiers": {"type": "string", "description": "held keys, e.g. 'ctrl' or 'shift'"}})
-def click(ctx, item=None, text=None, x=None, y=None, button="left", double=False, modifiers="") -> str:
+@tool("click", "Click an item (number, visible text, or x,y). to_x/to_y drags there; button=none just hovers.",
+      {"item": _ITEM, "text": _TEXT, "x": _INT, "y": _INT,
+       "button": {"type": "string", "enum": ["left", "right", "middle", "none"]},
+       "double": {"type": "boolean"}, "modifiers": {"type": "string", "description": "e.g. ctrl"},
+       "to_x": _INT, "to_y": _INT})
+def click(ctx, item=None, text=None, x=None, y=None, button="left", double=False, modifiers="",
+          to_x=None, to_y=None) -> str:
     px, py, what = _point(ctx, item, text, x, y)
-    ctx.input.click(px, py, button or "left", 2 if double else 1, modifiers or "")
-    time.sleep(0.3)
-    return f"{'double-' if double else ''}{button or 'left'}-clicked {what} at {px},{py}"
+    button = button or "left"
+    if to_x is not None and to_y is not None:
+        ctx.input.drag(px, py, int(to_x), int(to_y))
+        return observe(ctx, f"dragged {what} to {to_x},{to_y}")
+    if button == "none":
+        ctx.input.move(px, py)
+        return observe(ctx, f"pointer on {what}", 0.4)
+    ctx.input.click(px, py, button, 2 if double else 1, modifiers or "")
+    return observe(ctx, f"{'double-' if double else ''}{button}-clicked {what}")
 
 
-@tool("type_text", "Type text into the focused field (optionally click a field first). "
-      "Set enter=true to press Enter after typing.",
-      {"text": {"type": "string"}, "item": _TARGET["item"],
-       "click_text": {"type": "string", "description": "visible text of the field to click first"},
-       "enter": {"type": "boolean"}, "clear": {"type": "boolean", "description": "select all and replace"}},
-      ["text"])
+@tool("type_text", "Type into the focused field (or click item/text first). enter=true presses Enter after.",
+      {"text": {"type": "string"}, "item": _ITEM, "click_text": _TEXT, "enter": {"type": "boolean"},
+       "clear": {"type": "boolean", "description": "replace existing text"}}, ["text"])
 def type_text(ctx, text: str, item=None, click_text=None, enter=False, clear=False) -> str:
     if item is not None or click_text:
         px, py, _ = _point(ctx, item, click_text)
@@ -87,22 +115,21 @@ def type_text(ctx, text: str, item=None, click_text=None, enter=False, clear=Fal
     how = ctx.input.type(text)
     if enter:
         ctx.input.press("enter")
-    return f"{how} {len(text)} characters" + (" and pressed Enter" if enter else "")
+    return observe(ctx, f"{how} {len(text)} chars" + (" + Enter" if enter else ""))
 
 
-@tool("press_keys", "Press a key or shortcut, e.g. 'enter', 'esc', 'ctrl+l', 'ctrl+shift+t', 'alt+f4', "
-      "'super', 'f5', 'ctrl+w', 'tab', 'down'.",
-      {"keys": {"type": "string"}, "repeat": {"type": "integer"}}, ["keys"])
+@tool("press_keys", "Press a key or shortcut: enter, esc, tab, ctrl+l, alt+f4, super, f5, down...",
+      {"keys": {"type": "string"}, "repeat": _INT}, ["keys"])
 def press_keys(ctx, keys: str, repeat: int = 1) -> str:
     ctx.input.press(keys, int(repeat or 1))
-    time.sleep(0.2)
-    return f"pressed {keys}" + (f" x{repeat}" if repeat and repeat > 1 else "")
+    return observe(ctx, f"pressed {keys}" + (f" x{repeat}" if repeat and repeat > 1 else ""))
 
 
-@tool("scroll", "Scroll the area under an item or point (default: last pointer position).",
-      {**_TARGET, "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
-       "amount": {"type": "integer", "description": "wheel notches, default 5"}}, ["direction"])
-def scroll(ctx, direction: str, amount: int = 5, item=None, text=None, x=None, y=None) -> str:
+@tool("scroll", "Scroll at an item/point (default: the pointer).",
+      {"direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+       "amount": {"type": "integer", "description": "notches, default 5"}, "item": _ITEM, "x": _INT, "y": _INT},
+      ["direction"])
+def scroll(ctx, direction: str, amount: int = 5, item=None, x=None, y=None, text=None) -> str:
     if item is None and not text and x is None:
         px, py = ctx.input.pos
         what = "at the pointer"
@@ -112,23 +139,7 @@ def scroll(ctx, direction: str, amount: int = 5, item=None, text=None, x=None, y
     dy = n if direction == "down" else -n if direction == "up" else 0
     dx = n if direction == "right" else -n if direction == "left" else 0
     ctx.input.scroll(px, py, dy=dy, dx=dx)
-    return f"scrolled {direction} {n} {what}"
-
-
-@tool("drag", "Drag with the left button from one point to another (desktop coordinates).",
-      {"x1": {"type": "integer"}, "y1": {"type": "integer"}, "x2": {"type": "integer"}, "y2": {"type": "integer"}},
-      ["x1", "y1", "x2", "y2"])
-def drag(ctx, x1: int, y1: int, x2: int, y2: int) -> str:
-    ctx.input.drag(x1, y1, x2, y2)
-    return f"dragged {x1},{y1} -> {x2},{y2}"
-
-
-@tool("move_mouse", "Move the pointer (e.g. to hover a menu).", {"x": _TARGET["x"], "y": _TARGET["y"],
-      "item": _TARGET["item"]})
-def move_mouse(ctx, x=None, y=None, item=None) -> str:
-    px, py, what = _point(ctx, item, None, x, y)
-    ctx.input.move(px, py)
-    return f"pointer at {what}"
+    return observe(ctx, f"scrolled {direction} {n} {what}", 0.4)
 
 
 def _pick_window(title: str | None, number: int | None) -> dict:
@@ -145,21 +156,15 @@ def _pick_window(title: str | None, number: int | None) -> dict:
     raise LookupError(f"no window matching {title or number!r}; windows:\n{_windows_text()}")
 
 
-@tool("window", "Focus, close, minimize, maximize, restore or move/resize a window, chosen by its W number "
-      "from read_screen/list_windows or by part of its title or app name.",
-      {"action": {"type": "string", "enum": ["focus", "close", "minimize", "maximize", "restore", "move"]},
-       "title": {"type": "string"}, "number": {"type": "integer"},
-       "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}},
+@tool("window", "list windows, or focus/close/minimize/maximize/restore/move one (by W number or title/app).",
+      {"action": {"type": "string", "enum": ["list", "focus", "close", "minimize", "maximize", "restore", "move"]},
+       "number": _INT, "title": {"type": "string"}, "x": _INT, "y": _INT, "w": _INT, "h": _INT},
       ["action"])
 def window(ctx, action: str, title=None, number=None, x=None, y=None, w=None, h=None) -> str:
+    if action == "list":
+        return _windows_text()
     win = _pick_window(title, number)
     geom = {"x": x if x is not None else win["x"], "y": y if y is not None else win["y"],
             "w": w or win["w"], "h": h or win["h"]}
     ok = kwin.window_action(win["id"], action, geom)
-    time.sleep(0.3)
-    return f"{action} {'done' if ok else 'failed'}: {win['app']} - {win['title'][:60]}"
-
-
-@tool("list_windows", "List open windows (cheaper than read_screen when you only need windows).")
-def list_windows(ctx) -> str:
-    return _windows_text()
+    return observe(ctx, f"{action} {'done' if ok else 'failed'}: {win['app']} - {win['title'][:60]}", 0.4)

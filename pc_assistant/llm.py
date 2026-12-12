@@ -16,27 +16,18 @@ from .tools import Context, Stopped
 
 log = logging.getLogger("llm")
 
-SYSTEM = """You are a capable PC assistant with full control of the user's computer: \
-EndeavourOS (Arch Linux), KDE Plasma 6 on Wayland, three monitors side by side \
-(DP-3 left 1920x1080, DP-1 middle 2560x1440, DP-2 right 1920x1080). The user talks to you by voice; \
-your text answer is spoken aloud, so keep it short (one to three sentences), plain, no markdown, no lists.
-
-How to work:
-- Do the task, do not explain how. Never ask for permission: commands and actions run immediately.
-- Prefer the most direct tool: run_shell for anything a command can do (files, settings, packages \
-  with sudo -n, systemctl, git, pactl/wpctl, qdbus6, kscreen-doctor, kwriteconfig6), open for apps/URLs/files, \
-  play_youtube for music or videos, set_volume for volume.
-- For GUI work: call read_screen first. It lists windows (W numbers) and every visible text as numbered items \
-  with click points. Then click an item by its number, type_text, press_keys, scroll, or window. \
-  After an action that changes the screen, read_screen again (use wait first if something is loading) to \
-  check it worked before you say it is done. Keyboard shortcuts are often faster than clicking \
-  (ctrl+l address bar, ctrl+t new tab, ctrl+w close tab, alt+f4 close window, super opens the launcher).
-- Item numbers are only valid until the next read_screen. Coordinates are desktop pixels across all monitors.
-- This is Wayland: xdotool, wmctrl, xclip and xprop do not work; use the desktop tools instead.
-- Start GUI apps in the background. Use sudo -n (passwordless sudo works).
-- If something fails, try another way once or twice; if it is impossible, say so briefly.
-- When finished, say in one short sentence what you did or the answer the user asked for.
-- Answer in the language the user spoke."""
+SYSTEM = """You control the user's PC: EndeavourOS, KDE Plasma 6 Wayland, monitors DP-3 (left), \
+DP-1 (middle), DP-2 (right). The user speaks; your reply is read aloud: 1-3 short plain sentences, \
+no markdown, in the user's language.
+- Act, don't explain. Never ask permission; everything runs at once. sudo -n works.
+- Prefer run_shell (files, settings, packages, systemctl, wpctl, qdbus6, kwriteconfig6); open for apps, \
+URLs, files; play_youtube for music/videos. Start GUI apps with ' &'. No xdotool/wmctrl/xclip (Wayland).
+- GUI: read_screen once, then act on item numbers. Several tool calls in one reply run in order \
+(e.g. one click per calculator key). Check each item number against its label before clicking. \
+The last action returns the active window ("screen now"); items keep their numbers. Typing is faster than clicking \
+(e.g. type "17*24" + Enter in a calculator). Shortcuts: ctrl+l, ctrl+t, alt+f4, super.
+- If something fails, try another way once or twice, then say so.
+- Finish with one sentence: what you did or the answer."""
 
 
 class LLMServer:
@@ -95,6 +86,8 @@ class LLMServer:
             time.sleep(10)
             h = self.health()
             if h is None:
+                # down: the idle clock starts when it comes up, whoever starts it (gpu-wait, systemctl, us)
+                self.last_used = time.time()
                 continue
             busy = h.get("engine_state") not in (None, "idle") or h.get("queue") or \
                 any(e.get("state") != "idle" for e in h.get("engines") or []) or \
@@ -108,16 +101,44 @@ class LLMServer:
                 self.last_used = time.time()
 
 
+SCREEN_MARK = "\n--- screen now: "      # tools.desktop.observe appends a window read after this
+OLD_SCREEN = "(old screen read)"
+
+
 def compact_history(messages: list[dict], keep_last: int = 1) -> None:
-    """Old screen dumps are big and stale: shrink all but the newest `keep_last` read_screen results."""
+    """Screen reads are big and go stale: keep only the newest `keep_last` of them. Read_screen
+    results become a stub; action results keep their first part and drop the appended read."""
     names = {}
     for m in messages:
         for c in m.get("tool_calls") or []:
             names[c["id"]] = c["function"]["name"]
-    screens = [m for m in messages if m.get("role") == "tool" and names.get(m.get("tool_call_id")) == "read_screen"]
-    for m in screens[:-keep_last] if keep_last else screens:
-        if not m["content"].startswith("(old screen"):
-            m["content"] = "(old screen read, no longer valid; read_screen again if needed)"
+    shots = [m for m in messages if m.get("role") == "tool" and isinstance(m.get("content"), str)
+             and (names.get(m.get("tool_call_id")) == "read_screen" or SCREEN_MARK in m["content"])]
+    for m in shots[:-keep_last] if keep_last else shots:
+        c = m["content"]
+        if SCREEN_MARK in c:
+            m["content"] = c.split(SCREEN_MARK, 1)[0]
+        elif names.get(m.get("tool_call_id")) == "read_screen" and c != OLD_SCREEN:
+            m["content"] = OLD_SCREEN
+
+
+def collapse_turns(messages: list[dict], keep_full: int = 1) -> list[dict]:
+    """Earlier requests shrink to their question and final answer; the last `keep_full` stay whole
+    (a follow-up like "now close it" needs to see what was just done)."""
+    starts = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+    if len(starts) <= keep_full:
+        return messages
+    cut = starts[-keep_full] if keep_full else len(messages)
+    out = messages[:starts[0]]
+    for j, st in enumerate(starts):
+        if st >= cut:
+            break
+        end = starts[j + 1] if j + 1 < len(starts) else len(messages)
+        out.append(messages[st])
+        final = next((m for m in reversed(messages[st:end])
+                      if m.get("role") == "assistant" and not m.get("tool_calls") and m.get("content")), None)
+        out.append({"role": "assistant", "content": final["content"] if final else "(done)"})
+    return out + messages[cut:]
 
 
 class Agent:
@@ -149,6 +170,7 @@ class Agent:
                 raise
             turn = self.messages[start:]
             compact_history(self.messages)
+            self.messages = collapse_turns(self.messages)
             if len(self.messages) > 60:
                 self._trim()
             return ans, turn
@@ -179,7 +201,8 @@ class Agent:
             stream = self.server.client.chat.completions.create(
                 model=model, messages=self.messages, tools=schemas, stream=True,
                 max_tokens=16000,   # the q4x engine is greedy-only: no temperature/top_p
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}, "neurons": False})
+                extra_body={"chat_template_kwargs": {"enable_thinking": bool(getattr(self.ctx.cfg, "think", False))},
+                            "neurons": False})
             text, calls = "", {}
             try:
                 for ev in stream:
@@ -211,7 +234,9 @@ class Agent:
             self.messages.append(msg)
             if not calls:
                 return text.strip()
-            for c in calls.values():
+            batch = list(calls.values())
+            for k, c in enumerate(batch):
+                self.ctx.observe_now = k == len(batch) - 1     # only the last action re-reads the screen
                 try:
                     args = json.loads(c["args"] or "{}")
                     if not isinstance(args, dict):
@@ -222,6 +247,7 @@ class Agent:
                 self.ctx.status("acting")
                 res = tools.call(c["name"], args, self.ctx)
                 self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": res})
+            compact_history(self.messages)
         ans = "Sorry, I could not finish that within the step limit."
         self.messages.append({"role": "assistant", "content": ans})
         on_text(ans)
@@ -246,7 +272,7 @@ def summarize_turn(ans: str, turn: list[dict]) -> str:
                 continue
             what = args.get("command") or args.get("target") or args.get("query") or args.get("keys") \
                 or args.get("text") or args.get("title") or ""
-            c = m["content"]
+            c = m["content"].split(SCREEN_MARK, 1)[0]
             body = "\n".join(c.splitlines()[1:5]) if c.startswith("exit") else c[:200]
             out.append(f"{'$' if name == 'run_shell' else '•'} {name} {what}".rstrip() + (f"\n{body}" if body else ""))
     return "\n\n".join(x for x in out if x)[:1200]

@@ -70,7 +70,7 @@ for (var i = ws.length - 1; i >= 0; i--) {
   if (!w.normalWindow || w.skipTaskbar) continue;
   var g = w.frameGeometry;
   out.push({id: String(w.internalId), title: w.caption, app: w.resourceClass,
-            x: g.x, y: g.y, w: g.width, h: g.height, minimized: w.minimized,
+            x: Math.round(g.x), y: Math.round(g.y), w: Math.round(g.width), h: Math.round(g.height), minimized: w.minimized,
             active: act !== null && w === act, screen: w.output ? w.output.name : ""});
 }
 result = out;
@@ -78,6 +78,11 @@ result = out;
     for i, w in enumerate(ws, 1):
         w["n"] = i
     return ws
+
+
+def active() -> dict | None:
+    """The focused normal window, or None (desktop, panel, nothing focused)."""
+    return next((w for w in windows() if w["active"] and not w["minimized"]), None)
 
 
 def window_action(win_id: str, action: str, geom: dict | None = None) -> bool:

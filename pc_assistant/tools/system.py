@@ -26,10 +26,9 @@ def sh(cmd: str, timeout: int = 60) -> str:
     return f"exit {rc}\n{out[-4000:]}"
 
 
-@tool("run_shell", "Run a bash command and return its output. Prefer this over GUI clicking when a "
-      "command can do the job. Start GUI apps in the background (append ' &').",
-      {"command": {"type": "string"}, "reason": {"type": "string", "description": "one line: why"},
-       "timeout": {"type": "integer", "description": "seconds, default 60"}}, ["command"])
+@tool("run_shell", "Run a bash command; returns exit code and output.",
+      {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "seconds, default 60"}},
+      ["command"])
 def run_shell(ctx, command: str, reason: str = "", timeout: int = 60) -> str:
     safe = command.strip().startswith(READ_ONLY) and not any(c in command for c in (";", "&&", "|", ">", "`", "$("))
     if not (ctx.cfg.auto or safe) and not ctx.confirm(command, reason):
@@ -37,8 +36,7 @@ def run_shell(ctx, command: str, reason: str = "", timeout: int = 60) -> str:
     return sh(command, timeout=max(1, min(int(timeout or 60), 600)))
 
 
-@tool("open", "Open a URL, file or folder with its default app, or launch an app by command name "
-      "(e.g. 'https://github.com', '~/Documents', 'firefox', 'dolphin', 'konsole', 'systemsettings').",
+@tool("open", "Open a URL, file or folder, or start an app by command (firefox, dolphin, konsole...).",
       {"target": {"type": "string"}}, ["target"])
 def open_(ctx, target: str) -> str:
     import os
@@ -52,7 +50,7 @@ def open_(ctx, target: str) -> str:
     return f"opened {target}"
 
 
-@tool("set_volume", "Set the speaker volume in percent (0-150) and/or mute or unmute.",
+@tool("set_volume", "Set speaker volume % (0-150) and/or mute.",
       {"percent": {"type": "integer"}, "mute": {"type": "boolean"}})
 def set_volume(ctx, percent: int | None = None, mute: bool | None = None) -> str:
     if mute is not None:
@@ -62,7 +60,7 @@ def set_volume(ctx, percent: int | None = None, mute: bool | None = None) -> str
     return sh("wpctl get-volume @DEFAULT_AUDIO_SINK@")
 
 
-@tool("system_status", "CPU load, RAM, disk, GPU busy/temperature/VRAM, uptime.")
+@tool("system_status", "CPU load, RAM, disk, GPU load/temp/VRAM, uptime.")
 def system_status(ctx) -> str:
     gpu = sh("cat /sys/class/drm/card*/device/gpu_busy_percent 2>/dev/null | head -1; "
              "cat /sys/class/drm/card*/device/hwmon/hwmon*/temp1_input 2>/dev/null | head -1; "
@@ -71,8 +69,8 @@ def system_status(ctx) -> str:
                       "gpu busy% / temp (milli-C) / vram bytes:\n" + gpu])
 
 
-@tool("play_youtube", "Search YouTube and open the Nth matching video in the browser; it starts playing.",
-      {"query": {"type": "string"}, "result": {"type": "integer", "description": "1 = first (default)"}},
+@tool("play_youtube", "Search YouTube and play the Nth result in the browser.",
+      {"query": {"type": "string"}, "result": {"type": "integer", "description": "default 1"}},
       ["query"])
 def play_youtube(ctx, query: str, result: int = 1) -> str:
     import yt_dlp
@@ -88,11 +86,12 @@ def play_youtube(ctx, query: str, result: int = 1) -> str:
     return f"playing: {e.get('title')} ({e.get('channel') or e.get('uploader') or ''}) {url}"
 
 
-@tool("wait", "Wait a few seconds (for a page or app to load) before reading the screen again.",
+@tool("wait", "Wait for something to load, then return the active window.",
       {"seconds": {"type": "number"}}, ["seconds"])
 def wait(ctx, seconds: float) -> str:
     end = time.time() + max(0.1, min(float(seconds), 30))
     while time.time() < end:
         ctx.check()
         time.sleep(0.1)
-    return f"waited {seconds}s"
+    from .desktop import observe
+    return observe(ctx, f"waited {seconds}s", 0)

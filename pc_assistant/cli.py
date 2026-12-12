@@ -41,7 +41,7 @@ def main() -> None:
         return
 
     from .desktop.screen import Screen
-    ctx = tools.Context(cfg=cfg, screen=Screen(cfg.ocr_min_score, cfg.screen_max_items),
+    ctx = tools.Context(cfg=cfg, screen=Screen(cfg.ocr_min_score, cfg.screen_max_items, cfg.icons),
                         confirm=lambda cmd, why: input(f"run `{cmd}`? [y/N] ").strip().lower() in ("y", "yes"))
 
     if a.tool:
@@ -80,7 +80,8 @@ def main() -> None:
     rec = stt = None
     if not a.text:
         from .audio import Recorder, STT
-        rec, stt = Recorder(), STT(cfg.whisper_model, cfg.whisper_threads, cfg.language)
+        rec, stt = Recorder(), STT(cfg.whisper_model, cfg.whisper_threads, cfg.language,
+                                         cfg.stt_backend, cfg.llm_url)
     print("Ctrl+C or 'exit' to quit." + ("" if a.text else " Press Enter, then speak."))
     try:
         while True:

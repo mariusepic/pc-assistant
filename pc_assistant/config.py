@@ -15,12 +15,14 @@ class Config:
     # LLM (mojo-baro, OpenAI API)
     llm_url: str = "http://127.0.0.1:8080/v1"
     llm_unit: str = "baro-qwen4.service"     # systemd --user unit started on demand
+    think: bool = False                       # Qwen thinking: smarter GUI steps, slower
     llm_idle_s: int = 600                     # unload the model after this long unused
     max_steps: int = 30                       # tool rounds per request
     auto: bool = True                         # run commands without asking
     # speech in
     whisper_model: str = "small"
     whisper_threads: int = 8
+    stt_backend: str = "auto"                 # auto (mojo-baro, else local), baro, local
     language: str = ""                        # "" = detect; "en", "ro", ...
     # speech out
     tts: bool = True
@@ -29,6 +31,8 @@ class Config:
     # desktop control
     ocr_min_score: float = 0.5
     screen_max_items: int = 250
+    icons: bool = True                        # OmniParser icon detection + captions (if installed)
+    observe: bool = True                      # actions return a read of the active window
     type_delay_ms: int = 6
 
     @classmethod

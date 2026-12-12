@@ -1,6 +1,6 @@
 [project]
 name = "pc-assistant"
-version = "0.2.0"
+version = "0.3.0"
 description = "Voice PC assistant with computer use: Whisper STT, Piper TTS, local Qwen4 on mojo-baro, screen OCR and virtual mouse/keyboard"
 requires-python = ">=3.12,<3.13"
 dependencies = [

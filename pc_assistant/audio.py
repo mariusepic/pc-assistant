@@ -1,4 +1,9 @@
-"""Microphone recording (silence-stop or push-to-talk) and Whisper transcription."""
+"""Microphone recording (silence-stop or push-to-talk) and Whisper transcription.
+
+Transcription goes to mojo-baro's POST /v1/audio/transcriptions when that route works (its
+whisper-server sidecar, BARO_WHISPER_BIN/MODEL, must be installed), else to faster-whisper on the
+CPU. stt_backend: "auto" (baro, fall back to local), "baro" or "local".
+"""
 from __future__ import annotations
 
 import logging
@@ -8,6 +13,8 @@ import time
 
 import numpy as np
 import sounddevice as sd
+
+from .native import audio_level
 
 RATE = 16000
 log = logging.getLogger("audio")
@@ -33,13 +40,13 @@ class Recorder:
         with sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=blk,
                             callback=lambda d, *_: q.put(d.copy())):
             first = [q.get() for _ in range(10)]
-            floor = float(np.median([np.sqrt(np.mean(b ** 2)) for b in first]))
+            floor = float(np.median([audio_level(b)[1] for b in first]))
             thresh = max(floor * 3.0, 0.004)
             chunks, spoke, quiet, t0 = list(first), False, 0.0, time.time()
             while True:
                 d = q.get()
                 chunks.append(d)
-                if np.sqrt(np.mean(d ** 2)) > thresh:
+                if audio_level(d)[1] > thresh:
                     spoke, quiet = True, 0.0
                 elif spoke:
                     quiet += 0.03
@@ -56,20 +63,75 @@ class Recorder:
             return None
         audio = np.concatenate(chunks).flatten()
         if ptt:   # keys held = the user was talking; Whisper's VAD removes silence
-            return audio if len(audio) >= RATE * 0.3 and np.abs(audio).max() > 0.002 else None
+            return audio if len(audio) >= RATE * 0.3 and audio_level(audio)[0] > 0.002 else None
         return audio if spoke else None
 
 
-class STT:
-    def __init__(self, model: str = "small", threads: int = 8, language: str = "") -> None:
-        from faster_whisper import WhisperModel
-        t = time.time()
-        # CPU int8 keeps the GPU for the LLM.
-        self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
+def wav_bytes(audio: np.ndarray) -> bytes:
+    import io
+    import wave
+    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+class BaroSTT:
+    """Speech to text through mojo-baro's OpenAI-style /v1/audio/transcriptions route."""
+
+    def __init__(self, url: str, language: str = "") -> None:
+        from openai import OpenAI
+        self.client = OpenAI(base_url=url, api_key="local-baro", timeout=120, max_retries=0)
         self.language = language or None
-        log.info("whisper-%s loaded in %.1fs", model, time.time() - t)
+        self.down_until = 0.0
+
+    def usable(self) -> bool:
+        return time.time() >= self.down_until
 
     def transcribe(self, audio: np.ndarray) -> tuple[str, str]:
+        try:
+            r = self.client.audio.transcriptions.create(
+                model="whisper", file=("speech.wav", wav_bytes(audio), "audio/wav"),
+                response_format="verbose_json", **({"language": self.language} if self.language else {}))
+        except Exception:
+            self.down_until = time.time() + 600      # sidecar missing/down: don't retry every request
+            raise
+        text = (getattr(r, "text", "") or "").strip()
+        return text, getattr(r, "language", None) or self.language or ""
+
+
+class STT:
+    """faster-whisper on the CPU, optionally behind mojo-baro (see the module docstring)."""
+
+    def __init__(self, model: str = "small", threads: int = 8, language: str = "",
+                 backend: str = "auto", baro_url: str = "") -> None:
+        self.backend = backend
+        self.baro = BaroSTT(baro_url, language) if backend in ("auto", "baro") and baro_url else None
+        self.model = None
+        self.language = language or None
+        if backend != "baro":
+            from faster_whisper import WhisperModel
+            t = time.time()
+            # CPU int8 keeps the GPU for the LLM.
+            self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
+            log.info("whisper-%s loaded in %.1fs", model, time.time() - t)
+
+    def transcribe(self, audio: np.ndarray) -> tuple[str, str]:
+        if self.baro and self.baro.usable():
+            try:
+                t = time.time()
+                out = self.baro.transcribe(audio)
+                log.info("stt via mojo-baro in %.1fs", time.time() - t)
+                return out
+            except Exception as e:
+                if self.model is None:
+                    raise
+                log.info("mojo-baro transcription unavailable (%s); using local whisper for 10 min",
+                         str(e)[:120])
         segs, info = self.model.transcribe(audio, language=self.language, beam_size=1,
                                            vad_filter=True, condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segs).strip(), info.language
