@@ -87,6 +87,54 @@ def _plain(text: str) -> bool:
     return all(ch.isalnum() or ch in _OPS or ch == " " for ch in text)
 
 
+class CachedOCR:
+    """RapidOCR with a recognition cache. Text detection runs on the whole image (about 0.3 s), but
+    recognition, about 85% of the time, runs only on text boxes whose pixels were not seen before. After
+    a click or a keypress most of a window is unchanged, so a re-read costs a fraction of the first
+    one; scrolled text is found again by its pixels wherever it moved. The direction classifier is
+    skipped: screen text is never upside down, and it cost about 0.8 s per read.
+
+    Uses RapidOCR 1.4 internals (preprocess, auto_text_det, get_crop_img_list, text_rec); if they
+    change, it falls back to the normal call."""
+
+    def __init__(self, engine, size: int = 8192) -> None:
+        import collections
+        self.engine, self.size = engine, size
+        self.cache: collections.OrderedDict[bytes, tuple[str, float]] = collections.OrderedDict()
+        self.hits = self.misses = 0
+
+    def __call__(self, img):
+        import hashlib
+        e = self.engine
+        try:
+            raw_h, raw_w = img.shape[:2]
+            im, ratio_h, ratio_w = e.preprocess(img)
+            op = {"preprocess": {"ratio_h": ratio_h, "ratio_w": ratio_w}}
+            im, op = e.maybe_add_letterbox(im, op)
+            boxes, _ = e.auto_text_det(im)
+            if boxes is None:
+                return []
+            crops = e.get_crop_img_list(im, boxes)
+            pts = e._get_origin_points(boxes, op, raw_h, raw_w)
+        except AttributeError:                       # another RapidOCR version
+            res, _ = e(img, use_cls=False)
+            return res or []
+        keys = [hashlib.blake2b(c.tobytes(), digest_size=16, person=str(c.shape).encode()[:16]).digest()
+                for c in crops]
+        todo = [i for i, k in enumerate(keys) if k not in self.cache]
+        if todo:
+            rec, _ = e.text_rec([crops[i] for i in todo])
+            for i, (text, score) in zip(todo, rec):
+                self.cache[keys[i]] = (str(text), float(score))
+        for k in keys:
+            self.cache.move_to_end(k)
+        while len(self.cache) > self.size:
+            self.cache.popitem(last=False)
+        self.hits += len(keys) - len(todo)
+        self.misses += len(todo)
+        return [(pts[i].tolist(), *self.cache[k]) for i, k in enumerate(keys)]
+
+
 class Screen:
     """Keeps the last read so tools can click an item by its number."""
 
@@ -96,6 +144,7 @@ class Screen:
         self.region = ""
         self.taken = 0.0
         self._ocr = None
+        self._read = None                      # CachedOCR over self._ocr
         self._vision = None
         self.use_icons = icons
         self._lock = threading.Lock()
@@ -104,7 +153,13 @@ class Screen:
         if self._ocr is None:
             from rapidocr_onnxruntime import RapidOCR
             self._ocr = RapidOCR()
+            self._read = CachedOCR(self._ocr)
         return self._ocr
+
+    def ocr(self, img):
+        """Detected text as [(4 corner points, text, score)], recognition cached by pixels."""
+        self._engine()
+        return self._read(img)
 
     def vision(self):
         """The icon detector/captioner, or None if its models are not installed."""
@@ -174,12 +229,14 @@ class Screen:
                              f"({', '.join(m.name for m in mons)}) or a window title")
         return [(m.name, m.x, m.y, m.w, m.h) for m in sel], f"monitor {sel[0].name}"
 
-    def read(self, which: str = "window", icons: bool = True) -> list[Item]:
+    def read(self, which: str = "window", icons: bool = False) -> list[Item]:
         """Read the active window ("window"), every monitor ("all") or one monitor by name.
         Item ids restart at 1 on each read."""
         import numpy as np
         with self._lock:
             t = time.time()
+            self._engine()
+            h0, m0 = self._read.hits, self._read.misses
             img, mons, (x0, y0) = capture()
             prev_region = self.region
             regions, self.region = self._regions(which, mons)
@@ -188,7 +245,7 @@ class Screen:
             for name, rx, ry, rw, rh in regions:
                 crop = np.asarray(img.crop((rx - x0, ry - y0, rx - x0 + rw, ry - y0 + rh)))
                 t1 = time.time()
-                res, _ = self._engine()(crop)
+                res = self.ocr(crop)
                 texts, words = [], []
                 for box, text, score in res or []:
                     if float(score) < self.min_score or not text.strip():
@@ -219,8 +276,9 @@ class Screen:
             same = self.region == prev_region and time.time() - self.taken < 600
             self.items = number_items(items, self.items if same else [])
             self.taken = time.time()
-            log.info("read %s: %d items in %.1fs (ocr %.1fs, icons %.1fs)", self.region,
-                     len(self.items), time.time() - t, t_ocr, t_vis)
+            log.info("read %s: %d items in %.1fs (ocr %.1fs, icons %.1fs, %d/%d text boxes cached)",
+                     self.region, len(self.items), time.time() - t, t_ocr, t_vis, self._read.hits - h0,
+                     self._read.hits - h0 + self._read.misses - m0)
             return self.items
 
     def item(self, n: int) -> Item:

@@ -6,7 +6,8 @@ and answers aloud (Piper). Everything runs locally.
 
 ## Use
 - **Hold Left Ctrl + Left Shift**, speak, release. Other ways to start it: click the tray icon, or run `pc-assistant-talk`.
-- **Esc** stops whatever it is doing (acting, thinking or speaking). The tray menu also has a **Stop** item.
+- **Esc** stops whatever it is doing (transcribing, loading the model, running a shell command or script,
+  acting, thinking or speaking); a stopped command's child processes are killed too. The tray menu also has a **Stop** item.
 - Tray icon colours: grey idle, red listening, orange thinking, orange-red with an arrow = controlling the PC,
   blue speaking, purple loading the model or error. A green ring means hands-free mode.
 - **Panel widget** (`plasmoid/`): shows live what it heard, the step it is running, and its answer;
@@ -47,7 +48,8 @@ pc_assistant/
   tts.py        Piper voice, spoken sentence by sentence
   hotkey.py     reads the keyboards with evdev; ignores its own virtual keyboard
   desktop/
-    screen.py   active window (or monitor/all) -> RapidOCR + icons -> numbered items that keep their numbers
+    screen.py   active window (or monitor/all) -> RapidOCR + icons -> numbered items that keep their numbers;
+                recognised text boxes are cached, so re-reading a window that barely changed takes ~0.6 s
     vision.py   OmniParser v2 ONNX: icon detector + Florence-2 captions (cached, time-budgeted)
     kwin.py     KWin scripts: list, focus, close, move and maximise windows; read the cursor position
     input.py    uinput virtual pointer (absolute, spans all monitors) and keyboard; Klipper paste for non-ASCII text

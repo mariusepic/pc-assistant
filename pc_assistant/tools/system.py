@@ -1,30 +1,57 @@
 """Shell, apps, volume, status, YouTube."""
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import threading
 import tempfile
 import time
 from pathlib import Path
 
-from . import tool
+from . import Stopped, tool
 
 READ_ONLY = ("uptime", "free", "df", "ls", "cat ", "date", "whoami", "uname", "lsblk", "sensors",
              "systemctl --user status", "systemctl status", "ps ", "ip a", "ip addr", "nproc",
              "wpctl status", "pactl info", "journalctl", "rocm-smi", "pacman -Q", "which ", "head ", "tail ")
 
 
-def sh(cmd: str, timeout: int = 60) -> str:
+def sh(cmd: str, timeout: int = 60, stop: threading.Event | None = None) -> str:
+    """Run a bash command; returns "exit N" plus the last 4000 characters of its output.
+    `stop` (the Esc event) ends it early: the whole process group is killed and Stopped raised.
+    A timeout kills the group too, so a hung pipeline leaves nothing behind."""
     # Output to a temp file, not a pipe: "app &" children keep a pipe open and would hang us.
-    with tempfile.TemporaryFile("w+") as f:
-        try:
-            p = subprocess.run(cmd, shell=True, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                               text=True, timeout=timeout, start_new_session=True)
-            rc = p.returncode
-        except subprocess.TimeoutExpired:
-            rc = "timeout"
+    with tempfile.TemporaryFile("w+", errors="replace") as f:
+        p = subprocess.Popen(cmd, shell=True, executable="/bin/bash", stdout=f, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+        end, rc = time.time() + timeout, None
+        while rc is None:
+            try:
+                rc = p.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                if stop is not None and stop.is_set():
+                    rc = "stopped"
+                elif time.time() >= end:
+                    rc = "timeout"
+        if not isinstance(rc, int):
+            _kill_group(p)
+            if rc == "stopped":
+                raise Stopped()
         f.seek(0)
         out = f.read().strip()
     return f"exit {rc}\n{out[-4000:]}"
+
+
+def _kill_group(p: subprocess.Popen) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+            p.wait(timeout=2)
+            return
+        except ProcessLookupError:
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 @tool("run_shell", "Run a bash command; returns exit code and output.",
@@ -34,7 +61,7 @@ def run_shell(ctx, command: str, reason: str = "", timeout: int = 60) -> str:
     safe = command.strip().startswith(READ_ONLY) and not any(c in command for c in (";", "&&", "|", ">", "`", "$("))
     if not (ctx.cfg.auto or safe) and not ctx.confirm(command, reason):
         return "the user declined this command"
-    return sh(command, timeout=max(1, min(int(timeout or 60), 600)))
+    return sh(command, timeout=max(1, min(int(timeout or 60), 600)), stop=ctx.stop)
 
 
 SCRIPTS = Path(tempfile.gettempdir()) / "pc-assistant-scripts"
@@ -50,10 +77,10 @@ def run_code(ctx, code: str, language: str = "python", timeout: int = 120) -> st
         return "the user declined this script"
     SCRIPTS.mkdir(exist_ok=True)
     lang = "bash" if (language or "").lower() in ("bash", "sh", "shell") else "python"
-    f = SCRIPTS / f"{time.strftime('%Y%m%d-%H%M%S')}.{'sh' if lang == 'bash' else 'py'}"
+    f = SCRIPTS / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{time.monotonic_ns() % 10**6}.{'sh' if lang == 'bash' else 'py'}"
     f.write_text(code)                     # kept for a while so a bad script can be looked at later
     cmd = f"bash {f}" if lang == "bash" else f"/usr/bin/python3 -I {f}"
-    return sh(cmd, timeout=max(1, min(int(timeout or 120), 600)))
+    return sh(cmd, timeout=max(1, min(int(timeout or 120), 600)), stop=ctx.stop)
 
 
 @tool("open", "Open a URL, file or folder, or start an app by command (firefox, dolphin, konsole...).",

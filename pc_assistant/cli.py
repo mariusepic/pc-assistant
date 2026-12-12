@@ -55,14 +55,14 @@ def main() -> None:
     spk = None
     if cfg.tts:
         from .tts import Speaker
-        spk = Speaker(cfg.voices_dir, cfg.tts_speed)
-        spk.lang = cfg.language or "en"
+        spk = Speaker(cfg.voices_dir, cfg.tts_speed, cfg.language)
 
     def ask(text: str) -> None:
         def on_text(d: str) -> None:
             print(d, end="", flush=True)
             spk and spk.feed(d)
         print("🤖 ", end="", flush=True)
+        ctx.stop.clear()
         try:
             agent.run(text, on_text=on_text,
                       on_tool=lambda n, args: print(f"\n  🔧 {n} {json.dumps(args)[:160]}", flush=True))

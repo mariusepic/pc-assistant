@@ -39,12 +39,17 @@ class Recorder:
         blk = int(RATE * 0.03)
         with sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=blk,
                             callback=lambda d, *_: q.put(d.copy())):
-            first = [q.get() for _ in range(10)]
+            def block() -> np.ndarray:
+                try:
+                    return q.get(timeout=2.0)
+                except queue.Empty:         # device gone or PipeWire restarted: don't hang the worker
+                    raise RuntimeError("the microphone stopped sending audio") from None
+            first = [block() for _ in range(10)]
             floor = float(np.median([audio_level(b)[1] for b in first]))
             thresh = max(floor * 3.0, 0.004)
             chunks, spoke, quiet, t0 = list(first), False, 0.0, time.time()
             while True:
-                d = q.get()
+                d = block()
                 chunks.append(d)
                 if audio_level(d)[1] > thresh:
                     spoke, quiet = True, 0.0

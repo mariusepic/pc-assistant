@@ -78,6 +78,7 @@ class VirtualInput:
     BUTTONS = {"left": E.BTN_LEFT, "right": E.BTN_RIGHT, "middle": E.BTN_MIDDLE}
 
     def __init__(self, box: tuple[int, int, int, int], type_delay_ms: int = 6) -> None:
+        self.box = tuple(box)
         self.x0, self.y0, self.w, self.h = box
         self.delay = type_delay_ms / 1000
         self._lock = threading.Lock()

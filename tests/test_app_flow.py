@@ -34,6 +34,8 @@ def make_app(agent_run):
     a.stt = types.SimpleNamespace(transcribe=lambda audio: ("tell me a poem", "english"))
     a.server = types.SimpleNamespace(ok=lambda: True)
     a.agent = types.SimpleNamespace(run=agent_run)
+    from pc_assistant.tools import Context
+    a.ctx = Context(cfg=types.SimpleNamespace(auto=True))
     sig = types.SimpleNamespace(emit=lambda *x: None)
     a.bus = types.SimpleNamespace(tip=sig, note=sig)
     a.status = Status(STATUS_PATH)

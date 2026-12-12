@@ -88,8 +88,7 @@ class Assistant:
                            self.cfg.stt_backend, self.cfg.llm_url)
             if self.cfg.tts:
                 from .tts import Speaker
-                self.spk = Speaker(self.cfg.voices_dir, self.cfg.tts_speed)
-                self.spk.lang = self.cfg.language or "en"
+                self.spk = Speaker(self.cfg.voices_dir, self.cfg.tts_speed, self.cfg.language)
         except Exception as e:
             log.exception("startup failed")
             self.bus.note.emit("PC Assistant failed to start", str(e)[:200])
@@ -192,6 +191,7 @@ class Assistant:
                 self.set_state("idle")
 
     def handle(self, ev: str) -> None:
+        self.ctx.stop.clear()               # a new request: forget the last Esc
         if self.spk:
             self.spk.stop()
         self.set_state("listening")
@@ -209,6 +209,10 @@ class Assistant:
             self.set_state("idle")
             return
         self.status.heard(text, lang or "")
+        if self.ctx.stop.is_set():          # Esc while transcribing
+            self.status.answer("Stopped.")
+            self.set_state("idle")
+            return
         if self.spk and lang in self.spk.voices:
             self.spk.lang = lang
         log.info("you: %s", text)

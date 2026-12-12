@@ -24,39 +24,55 @@ def clean_for_speech(t: str) -> str:
 
 
 class Speaker:
-    def __init__(self, voices_dir: str, speed: float = 1.0) -> None:
+    def __init__(self, voices_dir: str, speed: float = 1.0, language: str = "") -> None:
         from piper_tts import PiperVoice, SynthesisConfig
         d = Path(voices_dir)
+        wanted = {language: VOICE_FOR[language]} if language in VOICE_FOR else VOICE_FOR
         self.voices = {k: PiperVoice.load(str(d / f"{v}.onnx"))
-                       for k, v in VOICE_FOR.items() if (d / f"{v}.onnx").exists()}
+                       for k, v in wanted.items() if (d / f"{v}.onnx").exists()}
         if not self.voices:
             raise RuntimeError(f"no Piper voices in {d}")
         self.cfg = SynthesisConfig(length_scale=1.0 / speed)
-        self.lang = "en"
-        self._q: queue.Queue = queue.Queue()
+        self.lang = language or "en"
+        self._q: queue.Queue = queue.Queue()        # sentences to synthesize
+        self._play: queue.Queue = queue.Queue()     # synthesized audio, played in order
         self._gen = 0          # bumps on stop(): queued sentences of an old answer are dropped
         self._lock = threading.Lock()
         self.pending = 0
         self.buf = ""
-        threading.Thread(target=self._run, daemon=True, name="tts").start()
+        threading.Thread(target=self._synth, daemon=True, name="tts-synth").start()
+        threading.Thread(target=self._player, daemon=True, name="tts-play").start()
 
-    def _run(self) -> None:
+    def _done(self) -> None:
+        with self._lock:
+            self.pending -= 1
+
+    def _synth(self) -> None:
+        """Synthesize the next sentence while the current one plays: no gap between sentences."""
         while True:
             gen, lang, text = self._q.get()
+            audio, rate = None, 0
             try:
-                if gen != self._gen:
-                    continue
-                v = self.voices.get(lang) or next(iter(self.voices.values()))
-                audio = [c.audio_int16_array for c in v.synthesize(text, self.cfg)]
-                if gen != self._gen or not audio:
-                    continue
-                sd.play(np.concatenate(audio), v.config.sample_rate)
-                sd.wait()
+                if gen == self._gen:
+                    v = self.voices.get(lang) or next(iter(self.voices.values()))
+                    chunks = [c.audio_int16_array for c in v.synthesize(text, self.cfg)]
+                    if chunks:
+                        audio, rate = np.concatenate(chunks), v.config.sample_rate
             except Exception:
-                log.exception("speech failed")
+                log.exception("speech synthesis failed")
+            self._play.put((gen, audio, rate))         # always, so pending is counted down once
+
+    def _player(self) -> None:
+        while True:
+            gen, audio, rate = self._play.get()
+            try:
+                if gen == self._gen and audio is not None:
+                    sd.play(audio, rate)
+                    sd.wait()
+            except Exception:
+                log.exception("speech playback failed")
             finally:
-                with self._lock:
-                    self.pending -= 1
+                self._done()
 
     def say(self, text: str) -> None:
         t = clean_for_speech(text)

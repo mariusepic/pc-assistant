@@ -78,11 +78,13 @@ class LLMServer:
             self._systemctl("reset-failed", self.unit)
             self._systemctl("start", "--no-block", self.unit)
 
-    def ensure(self, timeout: float = 240) -> str:
-        """Block until the model answers. Returns the model id."""
+    def ensure(self, timeout: float = 240, check: Callable[[], None] = lambda: None) -> str:
+        """Block until the model answers. Returns the model id. `check` raises to give up early
+        (the Esc stop while the model is still loading)."""
         self.kick()
         t0 = time.time()
         while time.time() - t0 < timeout:
+            check()
             if self.ok():
                 if not self.model_id:
                     self.model_id = next(m.id for m in self.client.models.list().data if "bge" not in m.id)
@@ -117,7 +119,7 @@ class LLMServer:
                 self.last_used = time.time()
 
 
-SCREEN_MARK = "\n--- screen now: "      # tools.desktop.observe appends a window read after this
+from .tools.desktop import SCREEN_MARK  # tools.desktop.observe appends a window read after this
 OLD_SCREEN = "(old screen read)"
 
 
@@ -170,9 +172,9 @@ class Agent:
 
     def run(self, text: str, on_text: Callable[[str], None] = lambda s: None,
             on_tool: Callable[[str, dict], None] = lambda n, a: None) -> tuple[str, list[dict]]:
-        """Returns (final answer, the messages of this turn)."""
+        """Returns (final answer, the messages of this turn). The caller clears ctx.stop when the
+        request starts (before recording), so an Esc during transcription still counts."""
         with self.lock:
-            self.ctx.stop.clear()
             self.messages.append({"role": "user", "content": text})
             start = len(self.messages) - 1
             try:
@@ -211,7 +213,7 @@ class Agent:
         schemas = tools.schemas()
         for step in range(self.max_steps):
             self.ctx.check()
-            model = self.server.ensure()
+            model = self.server.ensure(check=self.ctx.check)
             self.ctx.status("thinking")
             t0 = time.time()
             stream = self.server.client.chat.completions.create(

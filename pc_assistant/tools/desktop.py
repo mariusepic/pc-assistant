@@ -1,7 +1,7 @@
 """Screen reading and GUI control tools.
 
-Kept small on purpose: every schema and screen line is re-read by the model on every step (the
-server has no prefix cache), so fewer tools and shorter text make each step faster. Actions end
+Kept small on purpose: schemas and screen lines cost prompt tokens; the prompt cache saves
+re-reading them, but every new screen read is new text the model must read. Actions end
 with a fresh read of the active window (after SCREEN_MARK), so the model rarely needs a separate
 read_screen step to check what happened.
 """

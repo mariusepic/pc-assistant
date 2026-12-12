@@ -51,10 +51,17 @@ class Context:
 
     @property
     def input(self):
+        """The virtual mouse/keyboard, mapped to the current monitor layout. The layout is checked
+        on each use (about 15 ms): after a monitor changes mode or position, the old mapping
+        would put every click in the wrong place, so the devices are rebuilt."""
+        from ..desktop.input import VirtualInput
+        from ..desktop.screen import desktop_box, monitors
+        box = desktop_box(monitors())
+        if self._input is not None and self._input.box != box:
+            self._input.close()
+            self._input = None
         if self._input is None:
-            from ..desktop.input import VirtualInput
-            from ..desktop.screen import desktop_box, monitors
-            self._input = VirtualInput(desktop_box(monitors()), self.cfg.type_delay_ms)
+            self._input = VirtualInput(box, self.cfg.type_delay_ms)
         return self._input
 
     def check(self) -> None:
